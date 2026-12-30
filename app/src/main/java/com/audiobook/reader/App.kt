@@ -1,0 +1,18 @@
+package com.audiobook.reader
+
+import android.app.Application
+import androidx.room.Room
+import com.audiobook.reader.data.Library
+import com.audiobook.reader.data.LibraryDb
+import com.audiobook.reader.playback.ProgressStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+class App : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val db by lazy { Room.databaseBuilder(this, LibraryDb::class.java, "library.db").build() }
+    val books by lazy { db.dao().library() }
+    val library by lazy { Library(this, db) }
+    val progress by lazy { ProgressStore(db.dao()) }
+}
