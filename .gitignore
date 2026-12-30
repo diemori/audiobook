@@ -7,3 +7,7 @@ local.properties
 *.apk
 *.keystore
 *.jks
+# Sleep recordings are private
+audiobook-sleep-*.zip
+sound.aac
+motion.bin

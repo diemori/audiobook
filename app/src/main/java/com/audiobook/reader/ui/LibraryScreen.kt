@@ -3,6 +3,7 @@ package com.audiobook.reader.ui
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,9 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -42,10 +44,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audiobook.reader.App
 import com.audiobook.reader.R
@@ -55,7 +62,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnection, onOpen: (Long) -> Unit) {
+fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnection, onOpen: (Long) -> Unit, onSettings: () -> Unit) {
     val library = app.library
     val scanning by library.scanning.collectAsStateWithLifecycle()
     val roots by library.roots.collectAsStateWithLifecycle()
@@ -63,7 +70,7 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
     val snackbar = remember { SnackbarHostState() }
     val sort by app.sort.value.collectAsStateWithLifecycle()
     val sorted = remember(books, sort) { books?.let(sort::sort) }
-    val list = rememberLazyListState()
+    val list = rememberLazyGridState()
     var showFolders by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -86,7 +93,12 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("서재") },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AppIcon(Modifier.size(32.dp))
+                        Text("서재", maxLines = 1)
+                    }
+                },
                 actions = {
                     SortMenu(sort) {
                         app.sort.set(it)
@@ -96,6 +108,7 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
                         Icon(painterResource(R.drawable.ic_refresh), "새로고침")
                     }
                     IconButton(onClick = { showFolders = true }) { Icon(painterResource(R.drawable.ic_folder), "폴더 관리") }
+                    IconButton(onClick = onSettings) { Icon(painterResource(R.drawable.ic_settings), "설정") }
                 },
             )
         },
@@ -110,7 +123,10 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
             when {
                 sorted == null -> Unit
                 sorted.isEmpty() -> Empty(scanning, roots.isNotEmpty(), addFolder)
-                else -> LazyColumn(Modifier.fillMaxSize(), state = list) {
+                else -> LazyVerticalGrid(
+                    // One column on a phone, two on an unfolded one.
+                    GridCells.Adaptive(TWO_PAGES / 2), Modifier.fillMaxSize(), state = list,
+                ) {
                     items(sorted, key = { it.book.id }) { BookRow(app, it) { onOpen(it.book.id) } }
                 }
             }
@@ -142,13 +158,27 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
     }
 }
 
+/** The launcher icon, in the shape this phone gives it. */
+@Composable
+private fun AppIcon(modifier: Modifier) {
+    val context = LocalContext.current
+    val icon = remember { context.packageManager.getApplicationIcon(context.packageName).toBitmap(192, 192).asImageBitmap() }
+    Image(icon, contentDescription = null, modifier)
+}
+
 @Composable
 private fun SortMenu(current: BookSort, onChoose: (BookSort) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    // On a narrow screen, such as a folded phone, the label would push the title out.
+    val roomForLabel = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 400.dp
     Box {
-        TextButton(onClick = { open = true }) {
-            Icon(painterResource(R.drawable.ic_sort), "정렬", Modifier.padding(end = 6.dp).size(20.dp))
-            Text(current.label)
+        if (roomForLabel) {
+            TextButton(onClick = { open = true }) {
+                Icon(painterResource(R.drawable.ic_sort), "정렬", Modifier.padding(end = 6.dp).size(20.dp))
+                Text(current.label)
+            }
+        } else {
+            IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_sort), "정렬: ${current.label}") }
         }
         DropdownMenu(open, { open = false }) {
             BookSort.entries.forEach { sort ->

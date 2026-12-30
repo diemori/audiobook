@@ -35,6 +35,7 @@ private val Light = lightColorScheme(
     surface = Color(0xFFFCF8F3), onSurface = Color(0xFF221A13),
     surfaceVariant = Color(0xFFEDE1D5), onSurfaceVariant = Color(0xFF5B4D40),
     surfaceContainer = Color(0xFFF5ECE2), surfaceContainerHigh = Color(0xFFF0E5D9),
+    surfaceContainerHighest = Color(0xFFF1E3D5), outlineVariant = Color(0xFFDCCDBE),
 )
 private val Dark = darkColorScheme(
     primary = Color(0xFFF0BC8D), onPrimary = Color(0xFF452408),
@@ -44,7 +45,11 @@ private val Dark = darkColorScheme(
     surface = Color(0xFF17120D), onSurface = Color(0xFFEDE1D6),
     surfaceVariant = Color(0xFF4B4037), onSurfaceVariant = Color(0xFFD2C3B5),
     surfaceContainer = Color(0xFF241D17), surfaceContainerHigh = Color(0xFF2F2720),
+    surfaceContainerHighest = Color(0xFF3A3028), outlineVariant = Color(0xFF55483D),
 )
+
+/** From this width on, such as an unfolded phone, screens use two pages side by side. */
+val TWO_PAGES = 600.dp
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) =

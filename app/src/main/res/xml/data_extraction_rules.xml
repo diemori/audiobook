@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later. Sleep records never leave the phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="sleep.db" />
+        <exclude domain="database" path="sleep.db-wal" />
+        <exclude domain="database" path="sleep.db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="sleep.db" />
+        <exclude domain="database" path="sleep.db-wal" />
+        <exclude domain="database" path="sleep.db-shm" />
+    </device-transfer>
+</data-extraction-rules>

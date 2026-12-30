@@ -12,9 +12,18 @@
 - VBR MP3의 헤더 목차는 부정확해서 쓰지 않고 실제 프레임을 셉니다 (`ExactMp3DataSource`).
 - 파일이 사라져도 기록은 지우지 않으며, 파일이 돌아오면 이어집니다.
 
+## 취침
+- "잠들면 멈춤"은 10분간 움직임이 없으면 30초 동안 소리를 줄이고, 그 사이 움직임이나 버튼 입력이 없으면 멈춥니다 (`SleepDetector`).
+- 취침 기능을 쓰는 동안과 멈춘 뒤 10분까지, 나중에 시계열로 분석할 데이터를 폰 안에만 쌓습니다 (`SleepTracker`, `SleepSoundService`). 백업에서 제외되고, 설정에서 직접 전송할 때만 밖으로 나갑니다.
+- 전송되는 zip: `records.json`(5초마다의 재생 위치·볼륨, 사건)과 밤마다의 `sound.aac`(16kHz), `motion.bin`(50Hz). 형식은 `SleepFiles`에 있습니다.
+- 녹음은 개인정보입니다. 저장소에 넣지 마세요.
+
+## 화면
+폭 600dp 이상(펼친 폴더블, 태블릿)에서는 펼친 책처럼 두 면으로 나뉩니다.
+
 ## 빌드
 JDK 21과 Android SDK(플랫폼 37.2)가 필요합니다. `local.properties`에 `sdk.dir`을 지정하세요.
 
     ./gradlew assembleDebug testDebugUnitTest
 
-결과물: `app/build/outputs/apk/debug/app-debug.apk`
+결과물: `app/build/outputs/apk/debug/app-debug-<버전>.apk`. 버전은 `app/build.gradle.kts`의 `appVersion`에서 바꿉니다.

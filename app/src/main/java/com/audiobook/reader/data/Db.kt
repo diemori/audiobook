@@ -99,6 +99,10 @@ interface LibraryDao {
     @Query("UPDATE chapters SET completed = 1, positionMs = 0 WHERE id = :id")
     fun setCompleted(id: Long)
 
+    /** Undoes what played on to a sleeper. */
+    @Query("UPDATE chapters SET completed = 0, positionMs = 0 WHERE id = :id")
+    fun setUnheard(id: Long)
+
     @Query("UPDATE books SET currentChapterId = :chapterId, lastPlayedAt = :now WHERE id = :bookId")
     fun setCurrent(bookId: Long, chapterId: Long, now: Long)
 

@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// The only place to change the version. The code Android compares follows from it: 1.0.2 -> 10002.
+val appVersion = "1.0.2"
+
 android {
     namespace = "com.audiobook.reader"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -11,13 +14,20 @@ android {
         applicationId = "com.audiobook.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersion.split(".").fold(0) { code, part -> code * 100 + part.toInt() }
+        versionName = appVersion
     }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        // app-debug-1.0.2.apk
+        variant.outputs.forEach { it.outputFileName.set("app-${variant.name}-$appVersion.apk") }
     }
 }
 

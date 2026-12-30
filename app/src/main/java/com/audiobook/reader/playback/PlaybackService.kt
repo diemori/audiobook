@@ -4,7 +4,9 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -28,6 +30,7 @@ import com.audiobook.reader.App
 import com.audiobook.reader.MainActivity
 import com.audiobook.reader.data.Book
 import com.audiobook.reader.data.Chapter
+import com.audiobook.reader.data.SleepSession
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +66,9 @@ class PlaybackService : MediaSessionService() {
 
     private var saveJob: Job? = null
     private var loadJob: Job? = null
-    private var sleepJob: Job? = null
+    private lateinit var sleep: SleepTracker
+    /** Mode and remaining time of a sleep timer waiting for the next book to load. */
+    private var sleepToFollow: Pair<Int, Long>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -81,6 +86,7 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(SKIP_BACK_MS)
             .setSeekForwardIncrementMs(SKIP_FORWARD_MS)
             .build()
+        sleep = SleepTracker(this, scope, app.sleepLog, app.sleepFiles, SleepHost())
         player.addListener(ProgressListener())
 
         val openApp = PendingIntent.getActivity(
@@ -106,6 +112,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         saveCurrent()
+        sleep.release()
         scope.cancel()
         session.release()
         player.release()
@@ -135,6 +142,15 @@ class PlaybackService : MediaSessionService() {
         progress.write { setPosition(chapter, position) }
     }
 
+    /** Listening has gone on for a while, so the way back from the last night is no longer needed. */
+    private fun closeLastNight() {
+        val book = bookId ?: return
+        val chapter = player.currentMediaItem?.chapterId ?: return
+        val position = player.currentPosition
+        val now = System.currentTimeMillis()
+        app.sleepLog.write { close(book, now, chapter, position) }
+    }
+
     private fun markCompleted(chapter: Long) {
         positions[chapter] = 0
         progress.write { setCompleted(chapter) }
@@ -144,11 +160,14 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             saveJob?.cancel()
             saveCurrent()
+            sleep.onPlayingChanged(isPlaying)
             if (isPlaying) {
                 saveJob = scope.launch {
+                    var saves = 0
                     while (isActive) {
                         delay(SAVE_INTERVAL_MS)
                         saveCurrent()
+                        if (++saves == SAVES_UNTIL_MOVED_ON) closeLastNight()
                     }
                 }
             }
@@ -171,16 +190,17 @@ class PlaybackService : MediaSessionService() {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 // The "until the end of this chapter" sleep timer fired; wait at the next chapter.
                 player.currentMediaItem?.let { markCompleted(it.chapterId) }
-                setSleepTimer(SLEEP_OFF)
+                sleep.end(SleepSession.END_CHAPTER)
                 val next = player.currentMediaItemIndex + 1
                 if (next < player.mediaItemCount) seekToChapter(next)
             }
         }
 
         override fun onPlaybackStateChanged(state: Int) {
-            if (state == Player.STATE_ENDED) {
+            // Emptying the player on the way to another book also reports "ended".
+            if (state == Player.STATE_ENDED && player.mediaItemCount > 0) {
                 player.currentMediaItem?.let { markCompleted(it.chapterId) }
-                setSleepTimer(SLEEP_OFF)
+                sleep.end(SleepSession.END_BOOK)
             }
         }
 
@@ -246,17 +266,30 @@ class PlaybackService : MediaSessionService() {
         }
         saveCurrent()
         player.pause()
-        loadJob = scope.launch {
-            progress.flush()
-            val opened = app.db.dao().book(id)?.let { open(it, chapterId) } ?: return@launch
-            // Let go of the old book first, so nothing of it is recorded under the new one.
-            bookId = null
-            player.clearMediaItems()
-            adopt(opened)
-            player.setMediaItems(opened.items, opened.startIndex, opened.startMs)
-            player.prepare()
-            player.play()
+        loadJob = scope.launch { load(id, chapterId) }
+    }
+
+    /** Lets go of the old book first, so nothing of it is recorded under the new one. */
+    private fun leaveBook() {
+        if (sleep.minutes != SLEEP_OFF) {
+            sleepToFollow = sleep.minutes to sleep.remainingMs
+            sleep.end(SleepSession.END_CANCELLED)
         }
+        bookId = null
+        player.clearMediaItems()
+    }
+
+    private suspend fun load(id: Long, chapterId: Long?) {
+        progress.flush()
+        val opened = app.db.dao().book(id)?.let { open(it, chapterId) } ?: return
+        leaveBook()
+        adopt(opened)
+        player.setMediaItems(opened.items, opened.startIndex, opened.startMs)
+        player.prepare()
+        player.play()
+        // The sleep function follows to the new book.
+        sleepToFollow?.let { (minutes, remainingMs) -> sleep.start(minutes, id, opened.book.speed, remainingMs) }
+        sleepToFollow = null
     }
 
     private fun seekToChapter(index: Int) {
@@ -266,20 +299,61 @@ class PlaybackService : MediaSessionService() {
     // --- Sleep timer ---
 
     private fun setSleepTimer(minutes: Int) {
-        sleepJob?.cancel()
-        player.pauseAtEndOfMediaItems = minutes == SLEEP_CHAPTER_END
-        val extras = Bundle()
-        extras.putInt(EXTRA_SLEEP_MODE, minutes)
-        if (minutes > 0) {
-            val durationMs = minutes * 60_000L
-            extras.putLong(EXTRA_SLEEP_AT, SystemClock.elapsedRealtime() + durationMs)
-            sleepJob = scope.launch {
-                delay(durationMs)
-                player.pause()
-                setSleepTimer(SLEEP_OFF)
-            }
+        val book = bookId
+        if (minutes == SLEEP_OFF || book == null) sleep.end(SleepSession.END_CANCELLED)
+        else sleep.start(minutes, book, player.playbackParameters.speed)
+    }
+
+    private inner class SleepHost : SleepTracker.Host {
+        override fun place() =
+            player.currentMediaItem?.let { SleepTracker.Place(it.chapterId, player.currentPosition) }
+
+        override fun setVolume(volume: Float) { player.volume = volume }
+        override fun stopForSleep() = player.pause()
+
+        override fun onSleepChanged() {
+            player.pauseAtEndOfMediaItems = sleep.minutes == SLEEP_CHAPTER_END
+            val extras = Bundle()
+            extras.putInt(EXTRA_SLEEP_MODE, sleep.minutes)
+            extras.putLong(EXTRA_SLEEP_REMAINING, sleep.remainingMs)
+            // The timer stands still while paused; 0 says so.
+            extras.putLong(EXTRA_SLEEP_SINCE, if (player.isPlaying) SystemClock.elapsedRealtime() else 0)
+            extras.putBoolean(EXTRA_SLEEP_ASKING, sleep.asking)
+            session.setSessionExtras(extras)
         }
-        session.setSessionExtras(extras)
+    }
+
+    /** Returns to where the listener was last awake, or earlier, and forgets what played on without them. */
+    private fun goBack(sessionId: Long, earlierMs: Long) {
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            app.sleepLog.flush()
+            val night = app.sleepDb.dao().session(sessionId) ?: return@launch
+            val book = app.db.dao().book(night.bookId) ?: return@launch
+            val chapters = app.db.dao().chapters(book.id)
+            val awake = chapters.indexOfFirst { it.id == night.awakeChapterId }
+            if (awake < 0) return@launch
+            val stopped = chapters.indexOfFirst { it.id == night.stopChapterId }
+            // Each press of "earlier" goes further back than the last.
+            val from = night.resumedPositionMs ?: night.awakePositionMs
+            val position = ((if (earlierMs > 0) from else night.awakePositionMs) - earlierMs).coerceAtLeast(1)
+
+            saveCurrent()
+            player.pause()
+            leaveBook()
+            progress.write {
+                for (index in awake..stopped) {
+                    // Heard to the end only by a sleeper. Within one chapter an earlier completion still holds.
+                    if (stopped > awake) setUnheard(chapters[index].id)
+                }
+                setPosition(night.awakeChapterId, position)
+            }
+            val now = System.currentTimeMillis()
+            app.sleepLog.write {
+                setOutcome(sessionId, SleepSession.OUTCOME_WENT_BACK, now, night.awakeChapterId, position)
+            }
+            load(book.id, night.awakeChapterId)
+        }
     }
 
     private inner class SessionCallback : MediaSession.Callback {
@@ -287,7 +361,7 @@ class PlaybackService : MediaSessionService() {
             val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
             if (controller.packageName == packageName) {
                 builder.setAvailableSessionCommands(
-                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(PLAY_BOOK).add(SLEEP_TIMER).build()
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(PLAY_BOOK).add(SLEEP_TIMER).add(GO_BACK).build()
                 )
             }
             return builder.build()
@@ -297,10 +371,31 @@ class PlaybackService : MediaSessionService() {
             session: MediaSession, controller: MediaSession.ControllerInfo, command: SessionCommand, args: Bundle,
         ): ListenableFuture<SessionResult> {
             when (command) {
-                PLAY_BOOK -> playBook(args.getLong(ARG_BOOK), args.getLong(ARG_CHAPTER).takeIf { it > 0 })
+                PLAY_BOOK -> {
+                    sleep.touched()
+                    playBook(args.getLong(ARG_BOOK), args.getLong(ARG_CHAPTER).takeIf { it > 0 })
+                }
+                GO_BACK -> goBack(args.getLong(ARG_NIGHT), args.getLong(ARG_EARLIER))
                 SLEEP_TIMER -> setSleepTimer(args.getInt(ARG_MINUTES))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        /** While the volume fades, a headset press means "I'm still listening", not "pause". */
+        override fun onMediaButtonEvent(
+            session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent,
+        ): Boolean {
+            val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            if (key?.action != KeyEvent.ACTION_DOWN || !sleep.asking) return false
+            sleep.touched()
+            return true
+        }
+
+        override fun onPlayerCommandRequest(
+            session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int,
+        ): Int {
+            if (playerCommand in TOUCH_COMMANDS) sleep.touched()
+            return SessionResult.RESULT_SUCCESS
         }
 
         /** Play was pressed on a headset or the system media card while nothing was loaded. */
@@ -320,15 +415,28 @@ class PlaybackService : MediaSessionService() {
         const val SKIP_BACK_MS = 15_000L
         const val SKIP_FORWARD_MS = 30_000L
         private const val END_TOLERANCE_MS = 500L
+        /** Two minutes. */
+        private const val SAVES_UNTIL_MOVED_ON = 24
+        private val TOUCH_COMMANDS = setOf(
+            Player.COMMAND_PLAY_PAUSE, Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD,
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SET_SPEED_AND_PITCH,
+        )
 
         const val SLEEP_OFF = 0
         const val SLEEP_CHAPTER_END = -1
+        const val SLEEP_AUTO = -2
         const val EXTRA_SLEEP_MODE = "sleepMode"
-        const val EXTRA_SLEEP_AT = "sleepAt"
+        const val EXTRA_SLEEP_REMAINING = "sleepRemaining"
+        const val EXTRA_SLEEP_SINCE = "sleepSince"
+        const val EXTRA_SLEEP_ASKING = "sleepAsking"
 
         val PLAY_BOOK = SessionCommand("playBook", Bundle.EMPTY)
         val SLEEP_TIMER = SessionCommand("sleepTimer", Bundle.EMPTY)
+        val GO_BACK = SessionCommand("goBack", Bundle.EMPTY)
         const val ARG_BOOK = "book"
+        const val ARG_NIGHT = "night"
+        const val ARG_EARLIER = "earlier"
         const val ARG_CHAPTER = "chapter"
         const val ARG_MINUTES = "minutes"
         const val EXTRA_BOOK_ID = "bookId"

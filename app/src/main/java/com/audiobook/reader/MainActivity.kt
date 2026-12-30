@@ -15,6 +15,7 @@ import com.audiobook.reader.ui.AppTheme
 import com.audiobook.reader.ui.BookScreen
 import com.audiobook.reader.ui.LibraryScreen
 import com.audiobook.reader.ui.PlayerConnection
+import com.audiobook.reader.ui.SettingsScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -36,12 +37,16 @@ class MainActivity : ComponentActivity() {
                         connection.refresh()
                     }
                 }
+                var settings by rememberSaveable { mutableStateOf(false) }
                 val open = books?.find { it.book.id == openId }
-                if (open != null) {
+                if (settings) {
+                    BackHandler { settings = false }
+                    SettingsScreen(app, sleepActive = connection.sleep != null, onBack = { settings = false })
+                } else if (open != null) {
                     BackHandler { openId = null }
                     BookScreen(app, open, connection, onBack = { openId = null })
                 } else {
-                    LibraryScreen(app, books, connection, onOpen = { openId = it })
+                    LibraryScreen(app, books, connection, onOpen = { openId = it }, onSettings = { settings = true })
                 }
             }
         }

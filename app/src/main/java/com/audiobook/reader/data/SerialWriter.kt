@@ -1,17 +1,16 @@
-package com.audiobook.reader.playback
+package com.audiobook.reader.data
 
-import com.audiobook.reader.data.LibraryDao
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
-/** Writes reading progress in order, one at a time, away from the main thread. */
-class ProgressStore(private val dao: LibraryDao) {
+/** Runs writes in order, one at a time, away from the main thread. */
+class SerialWriter<D>(private val dao: D) {
     private val executor = Executors.newSingleThreadExecutor()
     private val dispatcher = executor.asCoroutineDispatcher()
 
-    fun write(block: LibraryDao.() -> Unit) {
+    fun write(block: D.() -> Unit) {
         executor.execute { dao.block() }
     }
 

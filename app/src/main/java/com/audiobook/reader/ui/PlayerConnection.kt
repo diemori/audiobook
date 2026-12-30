@@ -27,8 +27,8 @@ data class NowPlaying(
     val error: Boolean,
 )
 
-/** [chapterEnd] or a remaining time; null when off. */
-data class Sleep(val chapterEnd: Boolean, val remainingMs: Long)
+/** [mode] is one of the service's SLEEP_ values or minutes. [asking]: fading out unless the listener reacts. */
+data class Sleep(val mode: Int, val remainingMs: Long, val asking: Boolean)
 
 class PlayerConnection(private val context: Context) {
     private var future: ListenableFuture<MediaController>? = null
@@ -85,11 +85,14 @@ class PlayerConnection(private val context: Context) {
             )
         }
         val extras = player.sessionExtras
-        sleep = when (extras.getInt(PlaybackService.EXTRA_SLEEP_MODE)) {
-            PlaybackService.SLEEP_OFF -> null
-            PlaybackService.SLEEP_CHAPTER_END -> Sleep(true, 0)
-            else -> Sleep(false, (extras.getLong(PlaybackService.EXTRA_SLEEP_AT) - SystemClock.elapsedRealtime()).coerceAtLeast(0))
-        }
+        val mode = extras.getInt(PlaybackService.EXTRA_SLEEP_MODE)
+        val since = extras.getLong(PlaybackService.EXTRA_SLEEP_SINCE)
+        val passed = if (since > 0) SystemClock.elapsedRealtime() - since else 0
+        sleep = if (mode == PlaybackService.SLEEP_OFF) null else Sleep(
+            mode,
+            (extras.getLong(PlaybackService.EXTRA_SLEEP_REMAINING) - passed).coerceAtLeast(0),
+            extras.getBoolean(PlaybackService.EXTRA_SLEEP_ASKING),
+        )
     }
 
     /** Continues the book, or one of its chapters, from where it was left. */
@@ -98,6 +101,13 @@ class PlayerConnection(private val context: Context) {
         args.putLong(PlaybackService.ARG_BOOK, bookId)
         if (chapterId != null) args.putLong(PlaybackService.ARG_CHAPTER, chapterId)
         controller?.sendCustomCommand(PlaybackService.PLAY_BOOK, args)
+    }
+
+    fun goBack(night: Long, earlierMs: Long) {
+        val args = Bundle()
+        args.putLong(PlaybackService.ARG_NIGHT, night)
+        args.putLong(PlaybackService.ARG_EARLIER, earlierMs)
+        controller?.sendCustomCommand(PlaybackService.GO_BACK, args)
     }
 
     fun pause() { controller?.pause() }

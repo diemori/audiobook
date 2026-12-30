@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,7 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,6 +31,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,10 +51,8 @@ import com.audiobook.reader.App
 import com.audiobook.reader.R
 import com.audiobook.reader.data.BookSummary
 import com.audiobook.reader.data.Chapter
-import com.audiobook.reader.playback.PlaybackService
 
 private val SPEEDS = listOf(0.8f, 0.9f, 1f, 1.1f, 1.2f, 1.3f, 1.5f, 1.75f, 2f)
-private val SLEEP_MINUTES = listOf(10, 20, 30, 45, 60, 90)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,26 +79,59 @@ fun BookScreen(app: App, item: BookSummary, connection: PlayerConnection, onBack
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Cover(app.library.coverFile(book.id), item.totalMs, book.title, MaterialTheme.typography.displaySmall, Modifier.size(96.dp))
-                Column {
-                    Text(current?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(statusLine(item), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (current != null) Controls(item, current, now, connection)
-            HorizontalDivider()
-            LazyColumn(Modifier.weight(1f), state = list) {
+        val chapterList: @Composable (Modifier) -> Unit = { modifier ->
+            LazyColumn(modifier, state = list) {
                 itemsIndexed(chapters, key = { _, c -> c.id }) { index, chapter ->
                     ChapterRow(index + 1, chapter, chapter.id == current?.id) { connection.play(book.id, chapter.id) }
                 }
             }
         }
+        BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
+            if (maxWidth >= TWO_PAGES) {
+                // Like an open book, with the fold between the pages.
+                val coverSize = minOf(maxWidth / 2 - 96.dp, maxHeight * 0.42f, 360.dp)
+                Row {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    ) {
+                        Cover(app.library.coverFile(book.id), item.totalMs, book.title, MaterialTheme.typography.displayLarge, Modifier.size(coverSize))
+                        Column(
+                            Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) { CurrentChapter(item, current, TextAlign.Center) }
+                        WayBack(app, book.id, chapters, connection)
+                        if (current != null) Controls(item, current, now, connection)
+                    }
+                    VerticalDivider()
+                    chapterList(Modifier.weight(1f).fillMaxHeight())
+                }
+            } else {
+                Column {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Cover(app.library.coverFile(book.id), item.totalMs, book.title, MaterialTheme.typography.displaySmall, Modifier.size(96.dp))
+                        Column { CurrentChapter(item, current, TextAlign.Start) }
+                    }
+                    WayBack(app, book.id, chapters, connection)
+                    if (current != null) Controls(item, current, now, connection)
+                    HorizontalDivider()
+                    chapterList(Modifier.weight(1f))
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun CurrentChapter(item: BookSummary, chapter: Chapter?, align: TextAlign) {
+    Text(
+        chapter?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, textAlign = align,
+        maxLines = 2, overflow = TextOverflow.Ellipsis,
+    )
+    Text(statusLine(item), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = align)
 }
 
 @Composable
@@ -129,6 +165,9 @@ private fun Controls(item: BookSummary, chapter: Chapter, now: NowPlaying?, conn
         }
         if (now?.error == true) {
             Text("이 파일을 재생할 수 없습니다. 읽던 위치는 저장되어 있습니다.", color = MaterialTheme.colorScheme.error)
+        }
+        if (connection.sleep?.asking == true) {
+            Text("소리를 줄이는 중입니다. 듣고 있다면 폰을 살짝 움직여 주세요.", color = MaterialTheme.colorScheme.primary)
         }
         jumpedFrom?.let { from ->
             TextButton(onClick = { connection.seekTo(from); jumpedFrom = null }) { Text("${clock(from)}(으)로 되돌아가기") }
@@ -174,29 +213,6 @@ private fun SpeedMenu(speed: Float, enabled: Boolean, connection: PlayerConnecti
             SPEEDS.forEach {
                 DropdownMenuItem(text = { Text(speedLabel(it)) }, onClick = { connection.setSpeed(it); open = false })
             }
-        }
-    }
-}
-
-@Composable
-private fun SleepMenu(connection: PlayerConnection, enabled: Boolean) {
-    var open by remember { mutableStateOf(false) }
-    val sleep = connection.sleep
-    Box {
-        TextButton(onClick = { open = true }, enabled = enabled) {
-            Text(
-                when {
-                    sleep == null -> "취침"
-                    sleep.chapterEnd -> "챕터 끝"
-                    else -> clock(sleep.remainingMs)
-                }
-            )
-        }
-        DropdownMenu(open, { open = false }) {
-            fun choose(minutes: Int) { connection.setSleep(minutes); open = false }
-            if (sleep != null) DropdownMenuItem(text = { Text("끄기") }, onClick = { choose(PlaybackService.SLEEP_OFF) })
-            DropdownMenuItem(text = { Text("이 챕터 끝까지") }, onClick = { choose(PlaybackService.SLEEP_CHAPTER_END) })
-            SLEEP_MINUTES.forEach { DropdownMenuItem(text = { Text("${it}분") }, onClick = { choose(it) }) }
         }
     }
 }
