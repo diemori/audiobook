@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import com.audiobook.reader.data.Library
 import com.audiobook.reader.data.LibraryDb
+import com.audiobook.reader.data.SortPreference
 import com.audiobook.reader.playback.ProgressStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,5 +15,6 @@ class App : Application() {
     val db by lazy { Room.databaseBuilder(this, LibraryDb::class.java, "library.db").build() }
     val books by lazy { db.dao().library() }
     val library by lazy { Library(this, db) }
+    val sort by lazy { SortPreference(this) }
     val progress by lazy { ProgressStore(db.dao()) }
 }

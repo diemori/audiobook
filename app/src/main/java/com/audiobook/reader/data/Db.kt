@@ -75,9 +75,9 @@ interface LibraryDao {
         FROM books b JOIN chapters c ON c.bookId = b.id AND c.missing = 0
         WHERE b.missing = 0
         GROUP BY b.id
-        ORDER BY b.lastPlayedAt DESC, b.title COLLATE NOCASE
         """
     )
+    /** In no particular order; see [BookSort]. */
     fun library(): Flow<List<BookSummary>>
 
     @Query("SELECT * FROM chapters WHERE bookId = :bookId AND missing = 0 ORDER BY sortIndex")

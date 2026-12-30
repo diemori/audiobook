@@ -124,7 +124,8 @@ class Library(private val context: Context, private val db: LibraryDb) {
 
     private suspend fun store(rootUri: String, found: List<FoundBook>) {
         val known = dao.booksInRoot(rootUri).associateBy { it.uri }
-        for (book in found) {
+        // Last title first: "recently added" lists the newest id first, so books found together read 1, 2, 3.
+        for (book in found.sortedWith(compareBy(NaturalOrder.reversed()) { it.title })) {
             val bookId = known[book.uri]?.id ?: dao.insert(Book(uri = book.uri, rootUri = rootUri, title = book.title))
             dao.setBookFound(bookId, book.title, missing = false)
             val knownChapters = dao.allChapters(bookId).associateBy { it.uri }

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,8 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.audiobook.reader.App
 import com.audiobook.reader.R
+import com.audiobook.reader.data.BookSort
 import com.audiobook.reader.data.BookSummary
 import kotlinx.coroutines.launch
 
@@ -56,6 +61,9 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
     val roots by library.roots.collectAsStateWithLifecycle()
     val message by library.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val sort by app.sort.value.collectAsStateWithLifecycle()
+    val sorted = remember(books, sort) { books?.let(sort::sort) }
+    val list = rememberLazyListState()
     var showFolders by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -80,6 +88,10 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
             TopAppBar(
                 title = { Text("서재") },
                 actions = {
+                    SortMenu(sort) {
+                        app.sort.set(it)
+                        list.requestScrollToItem(0)
+                    }
                     IconButton(onClick = { app.scope.launch { library.scan() } }, enabled = !scanning) {
                         Icon(painterResource(R.drawable.ic_refresh), "새로고침")
                     }
@@ -96,10 +108,10 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
             when {
-                books == null -> Unit
-                books.isEmpty() -> Empty(scanning, roots.isNotEmpty(), addFolder)
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(books, key = { it.book.id }) { BookRow(app, it) { onOpen(it.book.id) } }
+                sorted == null -> Unit
+                sorted.isEmpty() -> Empty(scanning, roots.isNotEmpty(), addFolder)
+                else -> LazyColumn(Modifier.fillMaxSize(), state = list) {
+                    items(sorted, key = { it.book.id }) { BookRow(app, it) { onOpen(it.book.id) } }
                 }
             }
         }
@@ -127,6 +139,26 @@ fun LibraryScreen(app: App, books: List<BookSummary>?, connection: PlayerConnect
             confirmButton = { TextButton(onClick = { showFolders = false; addFolder() }) { Text("폴더 추가") } },
             dismissButton = { TextButton(onClick = { showFolders = false }) { Text("닫기") } },
         )
+    }
+}
+
+@Composable
+private fun SortMenu(current: BookSort, onChoose: (BookSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Icon(painterResource(R.drawable.ic_sort), "정렬", Modifier.padding(end = 6.dp).size(20.dp))
+            Text(current.label)
+        }
+        DropdownMenu(open, { open = false }) {
+            BookSort.entries.forEach { sort ->
+                DropdownMenuItem(
+                    text = { Text(sort.label) },
+                    onClick = { open = false; onChoose(sort) },
+                    trailingIcon = { if (sort == current) Icon(painterResource(R.drawable.ic_check), "선택됨") },
+                )
+            }
+        }
     }
 }
 
